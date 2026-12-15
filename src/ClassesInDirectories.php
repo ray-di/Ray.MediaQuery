@@ -24,11 +24,7 @@ use const T_STRING;
 
 final class ClassesInDirectories
 {
-    /**
-    +     * @param string ...$directories
-     *
-     * @return Generator<int, class-string>
-     */
+    /** @return Generator<int, class-string> */
     public static function list(string ...$directories): Generator
     {
         foreach ($directories as $directory) {
@@ -42,7 +38,7 @@ final class ClassesInDirectories
                     continue;
                 }
 
-                $className = self::getClassFromFile($file->getRealPath());
+                $className = self::getClassFromFile($file->getPathname());
 
                 if ($className === null || (! class_exists($className) && ! interface_exists($className))) {
                     continue;
