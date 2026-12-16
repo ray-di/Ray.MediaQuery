@@ -194,6 +194,43 @@ class SqlQueryTest extends TestCase
         $this->assertSame(['a'], $this->counterLabels());
     }
 
+    public function testInvalidUtf8LiteralKeepsFirstStatement(): void
+    {
+        $this->sqlQuery->exec('counter_invalid_utf8_literal', []);
+        $this->assertSame("\xE9", $this->counterLabels()[0]);
+        $this->assertCount(2, $this->counterLabels());
+    }
+
+    public function testInvalidUtf8CommentDoesNotHideStatement(): void
+    {
+        $this->sqlQuery->exec('counter_invalid_utf8_comment', []);
+        $this->assertSame(['a'], $this->counterLabels());
+    }
+
+    public function testBlockMarkersInsideLineCommentsDoNotHideStatement(): void
+    {
+        $this->sqlQuery->exec('counter_block_marker_in_line_comment', []);
+        $this->assertSame(['a', 'b'], $this->counterLabels());
+    }
+
+    public function testExecutableCommentIsNotDiscarded(): void
+    {
+        $this->sqlQuery->exec('executable_comment', []);
+        $this->assertStringContainsString('/*!40101', $this->sqlQuery->getStatement()->queryString);
+    }
+
+    public function testTrailingBackslashDoesNotLeakValueError(): void
+    {
+        $this->sqlQuery->exec('counter_trailing_backslash', []);
+        $this->assertSame(['a'], $this->counterLabels());
+    }
+
+    public function testTrailingHashCommentIsNotAStatement(): void
+    {
+        $this->sqlQuery->exec('counter_trailing_hash_comment', []);
+        $this->assertSame(['a'], $this->counterLabels());
+    }
+
     public function testCommentOnlyFileIsInvalid(): void
     {
         $this->expectException(InvalidSqlException::class);

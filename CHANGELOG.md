@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- A SQL file with several statements runs its last statement even when the file does not end with `;`; it was skipped. A trailing comment after the last `;` is still not run as a statement.
+- A SQL file with several statements runs its last statement even when the file does not end with `;`; it was skipped. A statement after the last `;` now runs, so a `;` inside a comment there raises `PdoPerformException` instead of being dropped.
 - `Queries::fromDir()` reads query interfaces from a directory inside a phar (`phar://...`); it threw a `TypeError` there ([#115](https://github.com/ray-di/Ray.MediaQuery/pull/115))
 
 ## 1.2.0 - 2026-08-30

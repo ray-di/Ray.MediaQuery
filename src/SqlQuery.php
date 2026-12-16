@@ -26,6 +26,7 @@ use function file_get_contents;
 use function is_array;
 use function is_object;
 use function json_encode;
+use function preg_match;
 use function preg_replace;
 use function sprintf;
 use function stripos;
@@ -36,6 +37,7 @@ use const JSON_THROW_ON_ERROR;
 final class SqlQuery implements SqlQueryInterface
 {
     private const C_STYLE_COMMENT = '/\/\*.*?\*\//su';
+    private const COMMENT_ONLY = '/\A(?>\s+|--[^\r\n]*|#[^\r\n]*|\/\*(?!M?!).*?\*\/)*+\z/s';
     private const LINE_COMMENT = '/^\s*--[^\r\n]*/m';
 
     private PDOStatement|null $pdoStatement = null;
@@ -199,11 +201,12 @@ final class SqlQuery implements SqlQueryInterface
 
         $sqls = [];
         foreach (explode(';', (string) file_get_contents($sqlFile)) as $sql) {
-            if ($this->removeCommentsForDetection($sql) === '') {
+            $sql = trim($sql, "\\ \t\n\r\0\x0B");
+            if (preg_match(self::COMMENT_ONLY, $sql) === 1) {
                 continue;
             }
 
-            $sqls[] = trim($sql, "\\ \t\n\r\0\x0B");
+            $sqls[] = $sql;
         }
 
         if ($sqls === []) {
