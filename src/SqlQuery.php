@@ -18,7 +18,6 @@ use Ray\MediaQuery\Exception\PdoPerformException;
 use Ray\MediaQuery\Result\PostQueryContext;
 use Ray\MediaQuery\Result\PostQueryInterface;
 
-use function array_pop;
 use function assert;
 use function count;
 use function explode;
@@ -27,10 +26,10 @@ use function file_get_contents;
 use function is_array;
 use function is_object;
 use function json_encode;
+use function preg_match;
 use function preg_replace;
 use function sprintf;
 use function stripos;
-use function strpos;
 use function trim;
 
 use const JSON_THROW_ON_ERROR;
@@ -38,6 +37,7 @@ use const JSON_THROW_ON_ERROR;
 final class SqlQuery implements SqlQueryInterface
 {
     private const C_STYLE_COMMENT = '/\/\*.*?\*\//su';
+    private const COMMENT_ONLY = '/\A(?>\s+|--[^\r\n]*|#[^\r\n]*|\/\*(?!M?!).*?\*\/)*+\z/s';
     private const LINE_COMMENT = '/^\s*--[^\r\n]*/m';
 
     private PDOStatement|null $pdoStatement = null;
@@ -199,18 +199,19 @@ final class SqlQuery implements SqlQueryInterface
             throw new InvalidSqlException($sqlFile);
         }
 
-        $sqls = (string) file_get_contents($sqlFile);
-        if (strpos($sqls, ';') === false) {
-            $sqls .= ';';
+        $sqls = [];
+        foreach (explode(';', (string) file_get_contents($sqlFile)) as $sql) {
+            $sql = trim($sql, "\\ \t\n\r\0\x0B");
+            if (preg_match(self::COMMENT_ONLY, $sql) === 1) {
+                continue;
+            }
+
+            $sqls[] = $sql;
         }
 
-        $sqls = explode(';', trim($sqls, "\\ \t\n\r\0\x0B"));
-        array_pop($sqls);
-        if ($sqls[0] === '') {
+        if ($sqls === []) {
             throw new InvalidSqlException($sqlFile);
         }
-
-        /** @psalm-var non-empty-array<int, string> $sqls*/
 
         return $sqls;
     }
