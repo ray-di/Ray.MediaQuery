@@ -36,6 +36,9 @@ class SqlSyntaxTest extends TestCase
         yield 'pgsql dollar in a name' => ['pgsql', 'A é$tag$; B é$tag$;', ['A é$tag$', ' B é$tag$', '']];
         yield 'pgsql dollar tag of another script' => ['pgsql', 'A $é$x;$é$; B', ['A $é$x;$é$', ' B']];
         yield 'sqlite bracketed name' => ['sqlite', 'A [x; /*y]; B', ['A [x; /*y]', ' B']];
+        yield 'sqlite carriage return in a comment' => ['sqlite', "A -- x\r; y\n; B", ["A -- x\r; y\n", ' B']];
+        yield 'mysql carriage return in a comment' => ['mysql', "A -- x\r; y\n # z\r; z\n; B", ["A -- x\r; y\n # z\r; z\n", ' B']];
+        yield 'pgsql carriage return ends a comment' => ['pgsql', "A -- x\r; B", ["A -- x\r", ' B']];
         yield 'not utf-8' => ['sqlite', "A '\xE9;'; B -- \xE9;", ["A '\xE9;'", " B -- \xE9;"]];
     }
 
@@ -135,5 +138,19 @@ class SqlSyntaxTest extends TestCase
         ini_set('pcre.backtrack_limit', $limit);
         ini_set('pcre.jit', $jit);
         $this->assertSame(2, $failures);
+    }
+
+    public function testCommentThatCannotBeReadIsNotKept(): void
+    {
+        $sql = "SELECT 1 /* '" . str_repeat('a\\b', 20) . "' :unknown */";
+        $limit = (string) ini_set('pcre.backtrack_limit', '20');
+        $jit = (string) ini_set('pcre.jit', '0');
+        try {
+            $this->expectException(InvalidSqlException::class);
+            (new SqlSyntax('sqlite', false))->toParsable($sql);
+        } finally {
+            ini_set('pcre.backtrack_limit', $limit);
+            ini_set('pcre.jit', $jit);
+        }
     }
 }

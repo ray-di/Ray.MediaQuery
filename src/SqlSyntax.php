@@ -32,7 +32,10 @@ final class SqlSyntax
     private const BLOCK_COMMENT = '\/\*(?:[^*]++|\*(?!\/))*+\*\/';
     private const NESTED_BLOCK_COMMENT = '(?<nest>\/\*(?:[^*\/]++|\*(?!\/)|\/(?!\*)|(?&nest))*+\*\/)';
     private const LINE_COMMENT = '--[^\r\n]*+';
-    private const MYSQL_LINE_COMMENT = '--(?=\s|\z)[^\r\n]*+|#[^\r\n]*+';
+
+    /** "\r" alone does not end a comment in SQLite and MySQL */
+    private const SQLITE_LINE_COMMENT = '--[^\n]*+';
+    private const MYSQL_LINE_COMMENT = '--(?=\s|\z)[^\n]*+|#[^\n]*+';
 
     /** A comment that the database reads: an optimizer hint or a MySQL executable comment */
     private const READ_COMMENT = '/\A\/\*(?:[+!]|M!)/';
@@ -59,6 +62,7 @@ final class SqlSyntax
         $this->comment = match ($driver) {
             'mysql' => self::BLOCK_COMMENT . '|' . self::MYSQL_LINE_COMMENT,
             'pgsql' => self::NESTED_BLOCK_COMMENT . '|' . self::LINE_COMMENT,
+            'sqlite' => self::BLOCK_COMMENT . '|' . self::SQLITE_LINE_COMMENT,
             default => self::BLOCK_COMMENT . '|' . self::LINE_COMMENT,
         };
     }
@@ -96,12 +100,12 @@ final class SqlSyntax
     /** Take out the comments that would be read as a parameter or as the start of a string. The others stay, for the log of the database. */
     private function removeUnsafeComments(string $sql): string
     {
-        return $this->replaceComments($sql, static function (string $comment): string {
+        return $this->replaceComments($sql, function (string $comment): string {
             if (preg_match(self::READ_COMMENT, $comment) === 1) {
                 return $comment;
             }
 
-            $unquoted = (string) preg_replace(self::QUOTED, '', $comment);
+            $unquoted = $this->read(preg_replace(self::QUOTED, '', $comment));
 
             return preg_match(self::PARAMETER_OR_QUOTE, $unquoted) === 1 ? ' ' : $comment;
         });
