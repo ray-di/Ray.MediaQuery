@@ -22,11 +22,12 @@ use function preg_split;
 final class SqlSyntax
 {
     private const BACKTICK = '`[^`]*+`';
+    private const BRACKETED = '\[[^\]]*+\]';
     private const DOUBLE_QUOTED = '"[^"]*+"';
     private const DOUBLE_QUOTED_ESCAPE = '"(?:[^"\\\\]++|\\\\.)*+"';
     private const SINGLE_QUOTED = "'[^']*+'";
     private const SINGLE_QUOTED_ESCAPE = "'(?:[^'\\\\]++|\\\\.)*+'";
-    private const DOLLAR_QUOTED = '(?<![\w$])\$(?<tag>(?:[A-Za-z_]\w*+)?+)\$.*?\$\k<tag>\$';
+    private const DOLLAR_QUOTED = '(?<![\w$\x80-\xFF])\$(?<tag>(?:[A-Za-z_\x80-\xFF][\w\x80-\xFF]*+)?+)\$.*?\$\k<tag>\$';
 
     private const BLOCK_COMMENT = '\/\*(?:[^*]++|\*(?!\/))*+\*\/';
     private const NESTED_BLOCK_COMMENT = '(?<nest>\/\*(?:[^*\/]++|\*(?!\/)|\/(?!\*)|(?&nest))*+\*\/)';
@@ -36,8 +37,8 @@ final class SqlSyntax
     /** A comment that the database reads: an optimizer hint or a MySQL executable comment */
     private const READ_COMMENT = '/\A\/\*(?:[+!]|M!)/';
 
-    /** What the parameter parser of Aura.Sql leaves alone */
-    private const QUOTED = "/'(?:[^'\\\\]++|\\\\.)*+'|\"(?:[^\"\\\\]++|\\\\.)*+\"/s";
+    /** What the parameter parser of Aura.Sql leaves alone. It skips what comes after a string when it starts with ":". */
+    private const QUOTED = "/(?:'(?:[^'\\\\]++|\\\\.)*+'|\"(?:[^\"\\\\]++|\\\\.)*+\")(?!:)/s";
 
     /** What the parameter parser of Aura.Sql takes for a parameter or for the start of a string */
     private const PARAMETER_OR_QUOTE = '/[\'"`?$]|(?<!:):[A-Za-z_]/';
@@ -45,12 +46,15 @@ final class SqlSyntax
     private string $string;
     private string $comment;
 
-    public function __construct(string $driver)
+    /** @param bool $backslashEscapes Whether a backslash escapes in '...', which is a setting of the MySQL or PostgreSQL connection */
+    public function __construct(string $driver, bool $backslashEscapes)
     {
+        $single = $backslashEscapes ? self::SINGLE_QUOTED_ESCAPE : self::SINGLE_QUOTED;
+        $double = $backslashEscapes ? self::DOUBLE_QUOTED_ESCAPE : self::DOUBLE_QUOTED;
         $this->string = match ($driver) {
-            'mysql' => self::SINGLE_QUOTED_ESCAPE . '|' . self::DOUBLE_QUOTED_ESCAPE . '|' . self::BACKTICK,
-            'pgsql' => '\b[eE]' . self::SINGLE_QUOTED_ESCAPE . '|' . self::SINGLE_QUOTED . '|' . self::DOUBLE_QUOTED . '|' . self::DOLLAR_QUOTED,
-            default => self::SINGLE_QUOTED . '|' . self::DOUBLE_QUOTED . '|' . self::BACKTICK,
+            'mysql' => $single . '|' . $double . '|' . self::BACKTICK,
+            'pgsql' => '\b[eE]' . self::SINGLE_QUOTED_ESCAPE . '|' . $single . '|' . self::DOUBLE_QUOTED . '|' . self::DOLLAR_QUOTED,
+            default => self::SINGLE_QUOTED . '|' . self::DOUBLE_QUOTED . '|' . self::BACKTICK . '|' . self::BRACKETED,
         };
         $this->comment = match ($driver) {
             'mysql' => self::BLOCK_COMMENT . '|' . self::MYSQL_LINE_COMMENT,
@@ -75,29 +79,56 @@ final class SqlSyntax
     }
 
     /**
-     * Take out the comments that would be read as a parameter or as the start of a string
+     * Write what the parameter parser of Aura.Sql would misread in another way
      *
-     * Aura.Sql does not know comments. The other comments stay, for the log of the database.
+     * It does not know comments, and it reads no parameter after a string that a cast follows.
      */
-    public function removeUnsafeComments(string $sql): string
+    public function toParsable(string $sql): string
     {
-        $safe = preg_replace_callback(
-            '/(?:' . $this->string . ')(*SKIP)(*FAIL)|' . $this->comment . '/s',
-            static function (array $match): string {
-                if (preg_match(self::READ_COMMENT, $match[0]) === 1) {
-                    return $match[0];
-                }
+        return $this->separateCasts($this->removeUnsafeComments($sql));
+    }
 
-                $unquoted = (string) preg_replace(self::QUOTED, '', $match[0]);
+    public function removeComments(string $sql): string
+    {
+        return $this->replaceComments($sql, static fn (): string => ' ');
+    }
 
-                return preg_match(self::PARAMETER_OR_QUOTE, $unquoted) === 1 ? ' ' : $match[0];
-            },
+    /** Take out the comments that would be read as a parameter or as the start of a string. The others stay, for the log of the database. */
+    private function removeUnsafeComments(string $sql): string
+    {
+        return $this->replaceComments($sql, static function (string $comment): string {
+            if (preg_match(self::READ_COMMENT, $comment) === 1) {
+                return $comment;
+            }
+
+            $unquoted = (string) preg_replace(self::QUOTED, '', $comment);
+
+            return preg_match(self::PARAMETER_OR_QUOTE, $unquoted) === 1 ? ' ' : $comment;
+        });
+    }
+
+    /** Put a space between a string and its cast, as in '2020-01-01'::date */
+    private function separateCasts(string $sql): string
+    {
+        return $this->read(preg_replace(
+            '/(?:' . $this->comment . ')(*SKIP)(*FAIL)|(?:' . $this->string . ')(?:\K(?=::)|(*SKIP)(*FAIL))/s',
+            ' ',
             $sql,
-        );
-        if ($safe === null) {
-            throw new InvalidSqlException(preg_last_error_msg());
-        }
+        ));
+    }
 
-        return $safe;
+    /** @param callable(string): string $replace */
+    private function replaceComments(string $sql, callable $replace): string
+    {
+        return $this->read(preg_replace_callback(
+            '/(?:' . $this->string . ')(*SKIP)(*FAIL)|' . $this->comment . '/s',
+            static fn (array $match): string => $replace($match[0]),
+            $sql,
+        ));
+    }
+
+    private function read(string|null $sql): string
+    {
+        return $sql ?? throw new InvalidSqlException(preg_last_error_msg());
     }
 }

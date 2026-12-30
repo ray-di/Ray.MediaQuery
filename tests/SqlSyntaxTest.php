@@ -33,6 +33,9 @@ class SqlSyntaxTest extends TestCase
         yield 'pgsql dollar quoted' => ['pgsql', "A \$\$x; it's\$\$; B \$f\$x; \$\$ y;\$f\$; C", ["A \$\$x; it's\$\$", ' B $f$x; $$ y;$f$', ' C']];
         yield 'pgsql escape string' => ['pgsql', "A E'it\\'s; x'; B 'C:\\'; C", ["A E'it\\'s; x'", " B 'C:\\'", ' C']];
         yield 'pgsql nested comment' => ['pgsql', 'A /* x /* y; */ z; */; B', ['A /* x /* y; */ z; */', ' B']];
+        yield 'pgsql dollar in a name' => ['pgsql', 'A é$tag$; B é$tag$;', ['A é$tag$', ' B é$tag$', '']];
+        yield 'pgsql dollar tag of another script' => ['pgsql', 'A $é$x;$é$; B', ['A $é$x;$é$', ' B']];
+        yield 'sqlite bracketed name' => ['sqlite', 'A [x; /*y]; B', ['A [x; /*y]', ' B']];
         yield 'not utf-8' => ['sqlite', "A '\xE9;'; B -- \xE9;", ["A '\xE9;'", " B -- \xE9;"]];
     }
 
@@ -40,11 +43,36 @@ class SqlSyntaxTest extends TestCase
     #[DataProvider('splitProvider')]
     public function testSplit(string $driver, string $sql, array $expected): void
     {
-        $this->assertSame($expected, (new SqlSyntax($driver))->split($sql));
+        $this->assertSame($expected, (new SqlSyntax($driver, $driver === 'mysql'))->split($sql));
+    }
+
+    /** @return iterable<string, array{string, string, list<string>}> */
+    public static function settingProvider(): iterable
+    {
+        yield 'mysql' => ['mysql', "A '\\'; B \"\\\"; C '\\'", ["A '\\'", ' B "\\"', " C '\\'"]];
+        yield 'pgsql' => ['pgsql', "A '\\'; B E'\\'; C'; D", ["A '\\'", " B E'\\'; C'", ' D']];
+    }
+
+    /** @param list<string> $expected */
+    #[DataProvider('settingProvider')]
+    public function testBackslashThatDoesNotEscape(string $driver, string $sql, array $expected): void
+    {
+        $this->assertSame($expected, (new SqlSyntax($driver, false))->split($sql));
+    }
+
+    public function testBackslashEscapesInPgsql(): void
+    {
+        $this->assertSame(["A 'it\\'s; x'", ' B'], (new SqlSyntax('pgsql', true))->split("A 'it\\'s; x'; B"));
+    }
+
+    public function testRemoveComments(): void
+    {
+        $sql = "# a;\n-- b\n/*+ c */ SELECT '# d' -- e";
+        $this->assertSame(" \n \n  SELECT '# d'  ", (new SqlSyntax('mysql', true))->removeComments($sql));
     }
 
     /** @return iterable<string, array{string, string, string}> */
-    public static function removeProvider(): iterable
+    public static function parsableProvider(): iterable
     {
         yield 'safe comments stay' => ['sqlite', "/* 12:30 a::b */ A -- http://x\n", "/* 12:30 a::b */ A -- http://x\n"];
         yield 'closed quotes stay' => ['sqlite', "/* route='it\\'s?' \"x\" */ A", "/* route='it\\'s?' \"x\" */ A"];
@@ -57,13 +85,16 @@ class SqlSyntaxTest extends TestCase
         yield 'mysql hash comment' => ['mysql', "A # it's\nB", "A  \nB"];
         yield 'mysql minus minus' => ['mysql', 'A 5--:id', 'A 5--:id'];
         yield 'pgsql hash operator' => ['pgsql', 'A #> :path', 'A #> :path'];
+        yield 'colon after a string in a comment' => ['sqlite', 'A /* {"x": 1, "y": 2} */', 'A  '];
+        yield 'sqlite bracketed name' => ['sqlite', "A [/*it's*/]", "A [/*it's*/]"];
+        yield 'pgsql cast' => ['pgsql', "A '1'::int, \"x\"::text, y::int, '::' /* 'z'::int */ -- 'z' ::int", "A '1' ::int, \"x\" ::text, y::int, '::'   -- 'z' ::int"];
         yield 'pgsql nested comment' => ['pgsql', "A /* it's /* x */ y */ B", 'A   B'];
     }
 
-    #[DataProvider('removeProvider')]
-    public function testRemoveUnsafeComments(string $driver, string $sql, string $expected): void
+    #[DataProvider('parsableProvider')]
+    public function testToParsable(string $driver, string $sql, string $expected): void
     {
-        $this->assertSame($expected, (new SqlSyntax($driver))->removeUnsafeComments($sql));
+        $this->assertSame($expected, (new SqlSyntax($driver, $driver === 'mysql'))->toParsable($sql));
     }
 
     /** @return iterable<string, array{string}> */
@@ -79,21 +110,21 @@ class SqlSyntaxTest extends TestCase
     {
         $long = str_repeat('x; *', 500_000);
         $sql = "A '" . $long . "' /* " . $long . ' */ -- ' . $long . "\n";
-        $syntax = new SqlSyntax($driver);
+        $syntax = new SqlSyntax($driver, $driver === 'mysql');
         $statements = $syntax->split($sql . '; B');
 
         $this->assertCount(2, $statements);
         $this->assertTrue($sql === $statements[0]);
-        $this->assertTrue($sql === $syntax->removeUnsafeComments($sql));
+        $this->assertTrue($sql === $syntax->toParsable($sql));
     }
 
     public function testSqlThatCannotBeReadIsNotSkipped(): void
     {
         $limit = (string) ini_set('pcre.backtrack_limit', '1');
         $jit = (string) ini_set('pcre.jit', '0');
-        $syntax = new SqlSyntax('sqlite');
+        $syntax = new SqlSyntax('sqlite', false);
         $failures = 0;
-        foreach ([$syntax->split(...), $syntax->removeUnsafeComments(...)] as $read) {
+        foreach ([$syntax->split(...), $syntax->toParsable(...)] as $read) {
             try {
                 $read("A 'x' /* y */; B");
             } catch (InvalidSqlException) {
