@@ -39,6 +39,7 @@ class SqlSyntaxTest extends TestCase
         yield 'sqlite carriage return in a comment' => ['sqlite', "A -- x\r; y\n; B", ["A -- x\r; y\n", ' B']];
         yield 'mysql carriage return in a comment' => ['mysql', "A -- x\r; y\n # z\r; z\n; B", ["A -- x\r; y\n # z\r; z\n", ' B']];
         yield 'pgsql carriage return ends a comment' => ['pgsql', "A -- x\r; B", ["A -- x\r", ' B']];
+        yield 'carriage return ends a comment of another driver' => ['sqlsrv', "A [x;] -- x\r; B", ["A [x;] -- x\r", ' B']];
         yield 'not utf-8' => ['sqlite', "A '\xE9;'; B -- \xE9;", ["A '\xE9;'", " B -- \xE9;"]];
     }
 
