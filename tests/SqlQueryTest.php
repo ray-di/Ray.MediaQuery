@@ -237,6 +237,42 @@ class SqlQueryTest extends TestCase
         $this->sqlQuery->exec('comment_only', []);
     }
 
+    public function testCommentsAreNotRead(): void
+    {
+        $this->sqlQuery->exec('counter_unsafe_comments', ['label' => 'a']);
+        $this->assertSame(['a', "it's; :label"], $this->counterLabels());
+    }
+
+    public function testCommentIsSentToTheDatabase(): void
+    {
+        $this->sqlQuery->exec('todo_update_with_insert_comment', ['id' => '1', 'title' => 'run']);
+        $this->assertStringContainsString('--', $this->sqlQuery->getStatement()->queryString);
+    }
+
+    public function testCommentsAreNotReadInPagesAndCount(): void
+    {
+        $this->assertSame(1, $this->sqlQuery->getCount('todo_unsafe_comment', ['id' => '1']));
+        $page = $this->sqlQuery->getPages('todo_unsafe_comment', ['id' => '1'], 1)[1];
+        $this->assertInstanceOf(Page::class, $page);
+        $this->assertSame([$this->insertData], $page->data);
+    }
+
+    public function testConnectionErrorNamesTheSql(): void
+    {
+        $sqlQuery = new SqlQuery(
+            new ExtendedPdo('sqlite:/__not_exists/db.sqlite'),
+            __DIR__ . '/sql',
+            $this->log,
+            new AuraSqlPagerFactory(new AuraSqlPager(new DefaultView(), [])),
+            new ParamConverter(new ToArray()),
+            new Injector(),
+            new PerformTemplatedSql('{{ sql }}'),
+        );
+        $this->expectException(PdoPerformException::class);
+        $this->expectExceptionMessage('todo_item.sql');
+        $sqlQuery->getRow('todo_item', ['id' => '1']);
+    }
+
     /** @return list<string> */
     private function counterLabels(): array
     {

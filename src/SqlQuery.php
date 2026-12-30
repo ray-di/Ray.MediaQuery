@@ -20,7 +20,6 @@ use Ray\MediaQuery\Result\PostQueryInterface;
 
 use function assert;
 use function count;
-use function explode;
 use function file_exists;
 use function file_get_contents;
 use function is_array;
@@ -136,22 +135,21 @@ final class SqlQuery implements SqlQueryInterface
     private function perform(string $sqlId, array $values, FetchInterface|null $fetch = null): array
     {
         $sqlFile = sprintf('%s/%s.sql', $this->sqlDir, $sqlId);
-        $sqls = $this->getSqls($sqlFile);
         $this->logger->start();
         ($this->paramConverter)($values);
-        foreach ($sqls as $sql) {
-            /** @psalm-suppress InaccessibleProperty */
-            try {
+        try {
+            foreach ($this->getSqls($sqlFile) as $sql) {
+                /** @psalm-suppress InaccessibleProperty */
                 /** @var array<string, mixed> $values */
-                $pdoStatement = $this->performSql->perform($this->pdo, $sqlId, $sql, $values);
-            } catch (PDOException $e) {
-                $msg = sprintf('%s in %s.sql with values %s', $e->getMessage(), $sqlId, json_encode($values, JSON_THROW_ON_ERROR));
-
-                throw new PdoPerformException($msg);
+                $this->pdoStatement = $this->performSql->perform($this->pdo, $sqlId, $sql, $values);
             }
+        } catch (PDOException $e) {
+            $msg = sprintf('%s in %s.sql with values %s', $e->getMessage(), $sqlId, json_encode($values, JSON_THROW_ON_ERROR));
+
+            throw new PdoPerformException($msg);
         }
 
-        $this->pdoStatement = $pdoStatement;
+        $pdoStatement = $this->getStatement();
         /** @var array<string, mixed> $values */
         $this->lastValues = $values;
         $lastQuery = $pdoStatement->queryString;
@@ -200,13 +198,14 @@ final class SqlQuery implements SqlQueryInterface
         }
 
         $sqls = [];
-        foreach (explode(';', (string) file_get_contents($sqlFile)) as $sql) {
+        $syntax = $this->getSyntax();
+        foreach ($syntax->split((string) file_get_contents($sqlFile)) as $sql) {
             $sql = trim($sql, "\\ \t\n\r\0\x0B");
             if (preg_match(self::COMMENT_ONLY, $sql) === 1) {
                 continue;
             }
 
-            $sqls[] = $sql;
+            $sqls[] = $syntax->removeUnsafeComments($sql);
         }
 
         if ($sqls === []) {
@@ -245,6 +244,14 @@ final class SqlQuery implements SqlQueryInterface
         $sqlFile = sprintf('%s/%s.sql', $this->sqlDir, $sqlId);
         $sql = (string) file_get_contents($sqlFile);
 
-        return trim($sql, "; \n\r\t\v\0");
+        return $this->getSyntax()->removeUnsafeComments(trim($sql, "; \n\r\t\v\0"));
+    }
+
+    private function getSyntax(): SqlSyntax
+    {
+        /** @var string $driver */
+        $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+        return new SqlSyntax($driver);
     }
 }
