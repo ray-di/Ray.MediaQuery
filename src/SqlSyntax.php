@@ -15,8 +15,6 @@ use function preg_split;
 /**
  * Tells the strings and the comments of a SQL file from its statements
  *
- * The patterns are read as bytes, so that a file in another encoding than UTF-8 is read too.
- *
  * @internal
  */
 final class SqlSyntax
@@ -37,19 +35,19 @@ final class SqlSyntax
     private const SQLITE_LINE_COMMENT = '--[^\n]*+';
     private const MYSQL_LINE_COMMENT = '--(?=\s|\z)[^\n]*+|#[^\n]*+';
 
-    /** A comment that the database reads: an optimizer hint or a MySQL executable comment */
+    /** An optimizer hint or a MySQL executable comment */
     private const READ_COMMENT = '/\A\/\*(?:[+!]|M!)/';
 
-    /** What the parameter parser of Aura.Sql leaves alone. It skips what comes after a string when it starts with ":". */
+    /** A string to the parser of Aura.Sql, unless a cast follows */
     private const QUOTED = "/(?:'(?:[^'\\\\]++|\\\\.)*+'|\"(?:[^\"\\\\]++|\\\\.)*+\")(?!:)/s";
 
-    /** What the parameter parser of Aura.Sql takes for a parameter or for the start of a string */
+    /** A parameter or the start of a string to the parser of Aura.Sql */
     private const PARAMETER_OR_QUOTE = '/[\'"`?$]|(?<!:):[A-Za-z_]/';
 
     private string $string;
     private string $comment;
 
-    /** @param bool $backslashEscapes Whether a backslash escapes in '...', which is a setting of the MySQL or PostgreSQL connection */
+    /** @param bool $backslashEscapes A setting of the MySQL or PostgreSQL connection */
     public function __construct(string $driver, bool $backslashEscapes)
     {
         $single = $backslashEscapes ? self::SINGLE_QUOTED_ESCAPE : self::SINGLE_QUOTED;
@@ -67,11 +65,7 @@ final class SqlSyntax
         };
     }
 
-    /**
-     * Split at each ";" that is not in a string or a comment
-     *
-     * @return list<string>
-     */
+    /** @return list<string> */
     public function split(string $sql): array
     {
         $statements = preg_split('/(?:' . $this->string . '|' . $this->comment . ')(*SKIP)(*FAIL)|;/s', $sql);
@@ -82,11 +76,7 @@ final class SqlSyntax
         return $statements;
     }
 
-    /**
-     * Write what the parameter parser of Aura.Sql would misread in another way
-     *
-     * It does not know comments, and it reads no parameter after a string that a cast follows.
-     */
+    /** The parser of Aura.Sql misreads comments and a string with a cast */
     public function toParsable(string $sql): string
     {
         return $this->separateCasts($this->removeUnsafeComments($sql));
@@ -97,7 +87,7 @@ final class SqlSyntax
         return $this->replaceComments($sql, static fn (): string => ' ');
     }
 
-    /** Take out the comments that would be read as a parameter or as the start of a string. The others stay, for the log of the database. */
+    /** The other comments stay, for the log of the database */
     private function removeUnsafeComments(string $sql): string
     {
         return $this->replaceComments($sql, function (string $comment): string {
@@ -111,7 +101,6 @@ final class SqlSyntax
         });
     }
 
-    /** Put a space between a string and its cast, as in '2020-01-01'::date */
     private function separateCasts(string $sql): string
     {
         return $this->read(preg_replace(
