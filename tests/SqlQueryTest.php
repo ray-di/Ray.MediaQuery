@@ -9,6 +9,7 @@ use DateTime;
 use Pagerfanta\View\DefaultView;
 use PDO;
 use PDOStatement;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\TestCase;
 use Ray\AuraSqlModule\Pagerfanta\AuraSqlPager;
@@ -235,6 +236,89 @@ class SqlQueryTest extends TestCase
     {
         $this->expectException(InvalidSqlException::class);
         $this->sqlQuery->exec('comment_only', []);
+    }
+
+    public function testCommentsAreNotRead(): void
+    {
+        $this->sqlQuery->exec('counter_unsafe_comments', ['label' => 'a']);
+        $this->assertSame(['a', "it's; :label"], $this->counterLabels());
+    }
+
+    public function testCommentIsSentToTheDatabase(): void
+    {
+        $this->sqlQuery->exec('todo_update_with_insert_comment', ['id' => '1', 'title' => 'run']);
+        $this->assertStringContainsString('--', $this->sqlQuery->getStatement()->queryString);
+    }
+
+    public function testCommentsAreNotReadInPagesAndCount(): void
+    {
+        $this->assertSame(1, $this->sqlQuery->getCount('todo_unsafe_comment', ['id' => '1']));
+        $page = $this->sqlQuery->getPages('todo_unsafe_comment', ['id' => '1'], 1)[1];
+        $this->assertInstanceOf(Page::class, $page);
+        $this->assertSame([$this->insertData], $page->data);
+    }
+
+    public function testConnectionErrorNamesTheSql(): void
+    {
+        $sqlQuery = $this->newSqlQuery(new ExtendedPdo('sqlite:/__not_exists/db.sqlite'));
+        $this->expectException(PdoPerformException::class);
+        $this->expectExceptionMessage('todo_item.sql');
+        $sqlQuery->getRow('todo_item', ['id' => '1']);
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function quotedBackslashProvider(): iterable
+    {
+        yield 'a backslash is a character: two statements' => ["'\\'", 2];
+        yield 'a backslash escapes: one statement' => ["'\\\\'", 1];
+    }
+
+    #[DataProvider('quotedBackslashProvider')]
+    public function testBackslashIsReadAsTheConnectionReadsIt(string $quoted, int $statements): void
+    {
+        $pdo = new class ($quoted) extends ExtendedPdo {
+            public int $performed = 0;
+
+            public function __construct(private string $quoted)
+            {
+                parent::__construct('sqlite::memory:');
+            }
+
+            public function getAttribute(int $attribute): string
+            {
+                return 'mysql';
+            }
+
+            /** @param string|int|array<mixed>|float|null $value */
+            public function quote(string|int|array|float|null $value, int $type = PDO::PARAM_STR): string
+            {
+                return $this->quoted;
+            }
+
+            /** @param array<mixed> $values */
+            public function perform(string $statement, array $values = []): PDOStatement
+            {
+                $this->performed++;
+
+                return parent::perform('SELECT 1');
+            }
+        };
+        $this->newSqlQuery($pdo)->exec('counter_backslash_strings');
+
+        $this->assertSame($statements, $pdo->performed);
+    }
+
+    private function newSqlQuery(ExtendedPdo $pdo): SqlQuery
+    {
+        return new SqlQuery(
+            $pdo,
+            __DIR__ . '/sql',
+            $this->log,
+            new AuraSqlPagerFactory(new AuraSqlPager(new DefaultView(), [])),
+            new ParamConverter(new ToArray()),
+            new Injector(),
+            new PerformTemplatedSql('{{ sql }}'),
+        );
     }
 
     /** @return list<string> */

@@ -67,7 +67,7 @@ Rules:
 - Method parameter names map directly to `:named` placeholders in the SQL.
   - `$id` → `:id`, `$userName` → `:userName`.
 - The method return type, together with `#[DbQuery(type: ...)]`, decides the behaviour (fetch, hydrate, wrap, exec).
-- SQL file can contain multiple `;`-separated statements; the last executed statement provides the result for `PostQueryInterface` return types.
+- SQL file can contain multiple `;`-separated statements; the last executed statement provides the result for `PostQueryInterface` return types. A `;`, a quote or a `:name` in a comment is not read as SQL, nor is a `;` in a string.
 
 ---
 

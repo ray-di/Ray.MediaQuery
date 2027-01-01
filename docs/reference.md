@@ -88,7 +88,7 @@ protected function configure(): void
 
 - Query ごとに `{queryId}.sql` という名前で `sqlDir` に保存します。`#[DbQuery('user_item')]` は `sqlDir/user_item.sql` に対応します。
 - Placeholder は **named** で、同じ名前の method argument に bind されます。たとえば `:userId` は `string $userId` に対応します。名前で bind されるため、引数順は問いません。
-- 1 ファイルに複数 statement を書けます。Statement は `;` で区切られ、順に実行されます。結果は**最後の statement** を反映します。詳細は [結果マッピング](#結果マッピングと-entity-hydration) を参照してください。
+- 1 ファイルに複数 statement を書けます。Statement は `;` で区切られ、順に実行されます。結果は**最後の statement** を反映します。詳細は [結果マッピング](#結果マッピングと-entity-hydration) を参照してください。コメントの中の `;`、引用符、`:name` と、文字列の中の `;` は SQL として読まれません。
 
 ```sql
 -- sql/user_item.sql
